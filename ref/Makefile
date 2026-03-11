@@ -19,12 +19,17 @@ ifneq (,$(findstring sha2,$(PARAMS)))
 	SOURCES += sha2.c hash_sha2.c thash_sha2_$(THASH).c
 	HEADERS += sha2.h
 endif
+ifneq (,$(findstring poseidon,$(PARAMS)))
+	SOURCES += poseidon_goldilocks.c hash_poseidon.c thash_poseidon_$(THASH).c
+	HEADERS += poseidon_goldilocks.h
+endif
 
 DET_SOURCES = $(SOURCES:randombytes.%=rng.%)
 DET_HEADERS = $(HEADERS:randombytes.%=rng.%)
 
 TESTS =         test/fors \
 		test/spx \
+		$(if $(findstring poseidon,$(PARAMS)),test/poseidon,) \
 
 BENCHMARK = test/benchmark
 
@@ -50,6 +55,9 @@ test/benchmark: test/benchmark.c test/cycles.c $(SOURCES) $(HEADERS)
 
 test/%: test/%.c $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -o $@ $(SOURCES) $< $(LDLIBS)
+
+test/poseidon: test/poseidon.c poseidon_goldilocks.c poseidon_goldilocks.h
+	$(CC) $(CFLAGS) -o $@ poseidon_goldilocks.c $< $(LDLIBS)
 
 test/haraka: test/haraka.c $(filter-out haraka.c,$(SOURCES)) $(HEADERS)
 	$(CC) $(CFLAGS) -o $@ $(filter-out haraka.c,$(SOURCES)) $< $(LDLIBS)
