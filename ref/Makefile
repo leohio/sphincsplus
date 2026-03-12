@@ -29,7 +29,7 @@ DET_HEADERS = $(HEADERS:randombytes.%=rng.%)
 
 TESTS =         test/fors \
 		test/spx \
-		$(if $(findstring poseidon,$(PARAMS)),test/poseidon,) \
+		$(if $(findstring poseidon,$(PARAMS)),test/poseidon test/poseidon_hash,) \
 
 BENCHMARK = test/benchmark
 

@@ -4,6 +4,16 @@
 
 #include "../poseidon_goldilocks.h"
 
+static int check_fail(const char *msg)
+{
+    printf("FAIL: %s\n", msg);
+    return -1;
+}
+
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { ret = check_fail(msg); } \
+} while(0)
+
 /*
  * Plonky2-compatible test vectors for Poseidon permutation over Goldilocks.
  * These vectors are taken from the Plonky2 test suite.
@@ -13,47 +23,92 @@ static int test_field_arithmetic(void)
 {
     int ret = 0;
 
-    /* Test gl_add */
-    if (gl_add(0, 0) != 0) { printf("FAIL: gl_add(0,0)\n"); ret = -1; }
-    if (gl_add(1, 1) != 2) { printf("FAIL: gl_add(1,1)\n"); ret = -1; }
-    /* p-1 + 1 = 0 (mod p) */
-    if (gl_add(GL_PRIME - 1, 1) != 0) { printf("FAIL: gl_add(p-1,1)\n"); ret = -1; }
-    /* p-1 + p-1 = p-2 (mod p) */
-    if (gl_add(GL_PRIME - 1, GL_PRIME - 1) != GL_PRIME - 2) {
-        printf("FAIL: gl_add(p-1,p-1) = %llu, expected %llu\n",
-               (unsigned long long)gl_add(GL_PRIME - 1, GL_PRIME - 1),
-               (unsigned long long)(GL_PRIME - 2));
-        ret = -1;
+    printf("  gl_add tests...\n");
+    CHECK(gl_add(0, 0) == 0, "gl_add(0,0)");
+    CHECK(gl_add(1, 1) == 2, "gl_add(1,1)");
+    CHECK(gl_add(GL_PRIME - 1, 1) == 0, "gl_add(p-1,1) wrap to 0");
+    CHECK(gl_add(GL_PRIME - 1, GL_PRIME - 1) == GL_PRIME - 2, "gl_add(p-1,p-1)");
+    CHECK(gl_add(0, GL_PRIME - 1) == GL_PRIME - 1, "gl_add(0,p-1)");
+    CHECK(gl_add(GL_PRIME - 1, 0) == GL_PRIME - 1, "gl_add(p-1,0)");
+    /* Near-overflow: two large values whose sum wraps uint64 */
+    CHECK(gl_add(UINT64_C(0xFFFFFFFF00000000), UINT64_C(0xFFFFFFFF00000000))
+          == GL_PRIME - 2, "gl_add large+large wrap");
+    /* Just below p: (p-2) + 1 = p-1 (no wrap) */
+    CHECK(gl_add(GL_PRIME - 2, 1) == GL_PRIME - 1, "gl_add(p-2,1)=p-1");
+    /* p/2 + p/2 = p - 1 (since p is odd, floor(p/2) + floor(p/2) = p - 1) */
+    {
+        uint64_t half = GL_PRIME / 2;
+        CHECK(gl_add(half, half) == GL_PRIME - 1, "gl_add(p/2,p/2)=p-1");
     }
 
-    /* Test gl_sub */
-    if (gl_sub(5, 3) != 2) { printf("FAIL: gl_sub(5,3)\n"); ret = -1; }
-    if (gl_sub(0, 1) != GL_PRIME - 1) { printf("FAIL: gl_sub(0,1)\n"); ret = -1; }
+    printf("  gl_sub tests...\n");
+    CHECK(gl_sub(5, 3) == 2, "gl_sub(5,3)");
+    CHECK(gl_sub(0, 1) == GL_PRIME - 1, "gl_sub(0,1)=p-1");
+    CHECK(gl_sub(0, 0) == 0, "gl_sub(0,0)");
+    CHECK(gl_sub(GL_PRIME - 1, GL_PRIME - 1) == 0, "gl_sub(p-1,p-1)=0");
+    CHECK(gl_sub(1, GL_PRIME - 1) == 2, "gl_sub(1,p-1)=2");
+    /* a - 0 = a */
+    CHECK(gl_sub(42, 0) == 42, "gl_sub(42,0)=42");
+    /* 0 - (p-1) = 1 */
+    CHECK(gl_sub(0, GL_PRIME - 1) == 1, "gl_sub(0,p-1)=1");
 
-    /* Test gl_mul */
-    if (gl_mul(0, 5) != 0) { printf("FAIL: gl_mul(0,5)\n"); ret = -1; }
-    if (gl_mul(1, 5) != 5) { printf("FAIL: gl_mul(1,5)\n"); ret = -1; }
-    if (gl_mul(2, 3) != 6) { printf("FAIL: gl_mul(2,3)\n"); ret = -1; }
-    /* (p-1) * (p-1) = 1 (mod p) */
-    if (gl_mul(GL_PRIME - 1, GL_PRIME - 1) != 1) {
-        printf("FAIL: gl_mul(p-1,p-1) = %llu\n",
-               (unsigned long long)gl_mul(GL_PRIME - 1, GL_PRIME - 1));
-        ret = -1;
-    }
-    /* 2 * (p+1)/2 = 1 ... wait, (p+1)/2 = (2^64 - 2^32 + 2)/2 = 2^63 - 2^31 + 1 */
+    printf("  gl_mul tests...\n");
+    CHECK(gl_mul(0, 5) == 0, "gl_mul(0,5)");
+    CHECK(gl_mul(1, 5) == 5, "gl_mul(1,5)");
+    CHECK(gl_mul(2, 3) == 6, "gl_mul(2,3)");
+    CHECK(gl_mul(GL_PRIME - 1, GL_PRIME - 1) == 1, "gl_mul(p-1,p-1)=1");
+    /* 2 * (p+1)/2 = 1 (i.e., (p+1)/2 is the multiplicative inverse of 2) */
     {
         uint64_t half = UINT64_C(0x7FFFFFFF80000001); /* (p+1)/2 */
-        if (gl_mul(2, half) != 1) {
-            printf("FAIL: gl_mul(2, (p+1)/2) = %llu\n",
-                   (unsigned long long)gl_mul(2, half));
-            ret = -1;
-        }
+        CHECK(gl_mul(2, half) == 1, "gl_mul(2, inv2)=1");
     }
+    /* Commutativity */
+    CHECK(gl_mul(7, 11) == gl_mul(11, 7), "gl_mul commutativity");
+    /* (p-1) * 2 = p - 2 (since -1 * 2 = -2 mod p) */
+    CHECK(gl_mul(GL_PRIME - 1, 2) == GL_PRIME - 2, "gl_mul(p-1,2)=p-2");
+    /* Large * large: (p-2)*(p-2) = 4 - 4p + p^2 = 4 mod p */
+    CHECK(gl_mul(GL_PRIME - 2, GL_PRIME - 2) == 4, "gl_mul(p-2,p-2)=4");
+    /* a * 0 = 0 */
+    CHECK(gl_mul(GL_PRIME - 1, 0) == 0, "gl_mul(p-1,0)=0");
+    /* Identity: a * 1 = a */
+    CHECK(gl_mul(0x123456789ABCDEF0ULL % GL_PRIME, 1) ==
+          0x123456789ABCDEF0ULL % GL_PRIME, "gl_mul(a,1)=a");
 
-    /* Test gl_pow7 */
-    if (gl_pow7(0) != 0) { printf("FAIL: gl_pow7(0)\n"); ret = -1; }
-    if (gl_pow7(1) != 1) { printf("FAIL: gl_pow7(1)\n"); ret = -1; }
-    if (gl_pow7(2) != 128) { printf("FAIL: gl_pow7(2)\n"); ret = -1; }
+    printf("  gl_pow7 tests...\n");
+    CHECK(gl_pow7(0) == 0, "gl_pow7(0)");
+    CHECK(gl_pow7(1) == 1, "gl_pow7(1)");
+    CHECK(gl_pow7(2) == 128, "gl_pow7(2)");
+    /* 3^7 = 2187 */
+    CHECK(gl_pow7(3) == 2187, "gl_pow7(3)=2187");
+    /* 10^7 = 10000000 */
+    CHECK(gl_pow7(10) == 10000000, "gl_pow7(10)=10^7");
+    /* (p-1)^7 = (-1)^7 = -1 = p-1 */
+    CHECK(gl_pow7(GL_PRIME - 1) == GL_PRIME - 1, "gl_pow7(p-1)=p-1");
+    /* (p-2)^7 = (-2)^7 = -128 = p - 128 */
+    CHECK(gl_pow7(GL_PRIME - 2) == GL_PRIME - 128, "gl_pow7(p-2)=p-128");
+
+    printf("  Algebraic identity tests...\n");
+    /* Verify add/sub are inverses */
+    {
+        uint64_t a = UINT64_C(0xDEADBEEF12345678) % GL_PRIME;
+        uint64_t b = UINT64_C(0xCAFEBABE87654321) % GL_PRIME;
+        uint64_t sum = gl_add(a, b);
+        CHECK(gl_sub(sum, b) == a, "gl_sub(gl_add(a,b),b)==a");
+        CHECK(gl_sub(sum, a) == b, "gl_sub(gl_add(a,b),a)==b");
+    }
+    /* Verify mul associativity: (a*b)*c == a*(b*c) */
+    {
+        uint64_t a = 12345, b = 67890, c = 111213;
+        CHECK(gl_mul(gl_mul(a, b), c) == gl_mul(a, gl_mul(b, c)),
+              "gl_mul associativity");
+    }
+    /* Verify distributivity: a*(b+c) == a*b + a*c */
+    {
+        uint64_t a = 999, b = 777, c = 555;
+        uint64_t lhs = gl_mul(a, gl_add(b, c));
+        uint64_t rhs = gl_add(gl_mul(a, b), gl_mul(a, c));
+        CHECK(lhs == rhs, "gl_mul distributive over gl_add");
+    }
 
     if (ret == 0)
         printf("  Field arithmetic tests passed.\n");
@@ -162,6 +217,115 @@ int main(void)
             UINT64_C(0x504688a5996e8f13), UINT64_C(0x401f3f2ed524a2ba),
         };
         ret |= test_poseidon_vector("random", input, expected);
+    }
+
+    /* Test determinism: same input => same output */
+    printf("Testing Poseidon determinism...\n");
+    {
+        uint64_t s1[POSEIDON_WIDTH] = {42, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+        uint64_t s2[POSEIDON_WIDTH];
+        memcpy(s2, s1, sizeof(s1));
+        poseidon_permute(s1);
+        poseidon_permute(s2);
+        int match = 1;
+        for (int j = 0; j < POSEIDON_WIDTH; j++) {
+            if (s1[j] != s2[j]) { match = 0; break; }
+        }
+        if (!match) {
+            printf("FAIL: Poseidon determinism\n");
+            ret |= -1;
+        } else {
+            printf("  determinism: PASS\n");
+        }
+    }
+
+    /* Test that permuting twice gives a different result from permuting once */
+    printf("Testing Poseidon double permute differs...\n");
+    {
+        uint64_t s1[POSEIDON_WIDTH] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        uint64_t s2[POSEIDON_WIDTH];
+        memcpy(s2, s1, sizeof(s1));
+        poseidon_permute(s1);
+        poseidon_permute(s2);
+        poseidon_permute(s2); /* permute a second time */
+        int differ = 0;
+        for (int j = 0; j < POSEIDON_WIDTH; j++) {
+            if (s1[j] != s2[j]) { differ = 1; break; }
+        }
+        if (!differ) {
+            printf("FAIL: double permute should differ from single\n");
+            ret |= -1;
+        } else {
+            printf("  double-permute differs: PASS\n");
+        }
+    }
+
+    /* Test that permutation is a bijection (different inputs -> different outputs) */
+    printf("Testing Poseidon bijection (different inputs -> different outputs)...\n");
+    {
+        uint64_t s1[POSEIDON_WIDTH] = {0,0,0,0,0,0,0,0,0,0,0,0};
+        uint64_t s2[POSEIDON_WIDTH] = {0,0,0,0,0,0,0,0,0,0,0,1};
+        poseidon_permute(s1);
+        poseidon_permute(s2);
+        int differ = 0;
+        for (int j = 0; j < POSEIDON_WIDTH; j++) {
+            if (s1[j] != s2[j]) { differ = 1; break; }
+        }
+        if (!differ) {
+            printf("FAIL: different inputs produced same output\n");
+            ret |= -1;
+        } else {
+            printf("  bijection test: PASS\n");
+        }
+    }
+
+    /* Test avalanche: flipping one input bit changes many output elements */
+    printf("Testing Poseidon avalanche...\n");
+    {
+        uint64_t s1[POSEIDON_WIDTH] = {0xA, 0xB, 0xC, 0xD, 0xE, 0xF,
+                                         1, 2, 3, 4, 5, 6};
+        uint64_t s2[POSEIDON_WIDTH];
+        memcpy(s2, s1, sizeof(s1));
+        s2[0] ^= 1; /* flip one bit */
+        poseidon_permute(s1);
+        poseidon_permute(s2);
+        int changed = 0;
+        for (int j = 0; j < POSEIDON_WIDTH; j++) {
+            if (s1[j] != s2[j]) changed++;
+        }
+        /* We expect all 12 elements to differ (cryptographic permutation) */
+        if (changed < POSEIDON_WIDTH) {
+            printf("FAIL: avalanche - only %d/%d elements changed\n",
+                   changed, POSEIDON_WIDTH);
+            ret |= -1;
+        } else {
+            printf("  avalanche (%d/%d changed): PASS\n", changed, POSEIDON_WIDTH);
+        }
+    }
+
+    /* Test with single-element inputs in each position */
+    printf("Testing Poseidon single-element sensitivity...\n");
+    {
+        uint64_t baseline[POSEIDON_WIDTH] = {0};
+        poseidon_permute(baseline);
+
+        int all_differ = 1;
+        for (int pos = 0; pos < POSEIDON_WIDTH; pos++) {
+            uint64_t s[POSEIDON_WIDTH] = {0};
+            s[pos] = 1;
+            poseidon_permute(s);
+            int match = 1;
+            for (int j = 0; j < POSEIDON_WIDTH; j++) {
+                if (s[j] != baseline[j]) { match = 0; break; }
+            }
+            if (match) {
+                printf("FAIL: setting state[%d]=1 produced same output as zeros\n", pos);
+                all_differ = 0;
+                ret |= -1;
+            }
+        }
+        if (all_differ)
+            printf("  single-element sensitivity (%d positions): PASS\n", POSEIDON_WIDTH);
     }
 
     if (ret == 0) {
